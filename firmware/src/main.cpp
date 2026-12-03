@@ -689,39 +689,37 @@ void loop() {
   // feedback on the screen. If the release arrives before CLICK_MS_A we
   // simply tell Mac to cancel — no audio was ever sent to Doubao because
   // Mac holds off on the WebSocket until ~400 ms of audio accumulates.
-  // When the screen is fully off, the first press of either button only
-  // wakes the display. The "real" action fires on the next press. This
-  // matches phone-style ergonomics and prevents an accidental record /
-  // backspace when the user just wants to peek at status.
-  static bool aWakeOnly = false;
+  // When the screen is fully off, a press first wakes the display. BtnA
+  // still records speculatively, so holding it from screen-off goes
+  // straight into recording; a click that woke the screen only wakes it
+  // (no newline) — the user was peeking at status, not typing. BtnB's
+  // wake press does nothing else (bWakeOnly), sparing an accidental
+  // backspace.
+  static bool aPressWoke = false;
   static bool bWakeOnly = false;
 
   if (M5.BtnA.wasPressed()) {
-    bool wasOff = (currentBrightness == BRIGHT_OFF);
+    aPressWoke = (currentBrightness == BRIGHT_OFF);
     touchActivity();
-    if (wasOff) {
-      aWakeOnly = true;
-    } else {
-      aPressAt = millis();
-      btnAHeld = true;
-      Serial.println("[btn] A pressed -> start record (speculative)");
-      recorderStart();
-    }
+    aPressAt = millis();
+    btnAHeld = true;
+    Serial.printf("[btn] A pressed%s -> start record (speculative)\n",
+                  aPressWoke ? " (woke screen)" : "");
+    recorderStart();
   }
-  if (M5.BtnA.wasReleased()) {
-    if (aWakeOnly) {
-      aWakeOnly = false;
-    } else if (btnAHeld) {
-      btnAHeld = false;
-      uint32_t held = millis() - aPressAt;
-      if (held < CLICK_MS_A) {
-        Serial.printf("[btn] A click %ums -> cancel + newline\n", (unsigned)held);
-        recorderCancel();
-        sendEditAction("newline");
-      } else {
-        Serial.printf("[btn] A released after %ums -> stop record\n", (unsigned)held);
-        recorderStop();
-      }
+  if (M5.BtnA.wasReleased() && btnAHeld) {
+    btnAHeld = false;
+    uint32_t held = millis() - aPressAt;
+    if (held >= CLICK_MS_A) {
+      Serial.printf("[btn] A released after %ums -> stop record\n", (unsigned)held);
+      recorderStop();
+    } else if (aPressWoke) {
+      Serial.printf("[btn] A click %ums woke screen -> cancel\n", (unsigned)held);
+      recorderCancel();
+    } else {
+      Serial.printf("[btn] A click %ums -> cancel + newline\n", (unsigned)held);
+      recorderCancel();
+      sendEditAction("newline");
     }
   }
 
